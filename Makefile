@@ -49,8 +49,8 @@ INSTALL_LIB				=	${INSTALL_PREFIX}/lib
 #   Otherwise only release verions changes. (version is MAJOR.MINOR.RELEASE)
 #
 
-SONAME					=	2.4
-VERSION					=	2.4.17
+SONAME					=	2.5
+VERSION					=	2.5.0
 
 #
 #   Name of the target library name and config-generator

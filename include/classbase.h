@@ -154,6 +154,16 @@ public:
     virtual Value callCallStatic(const char *name, Parameters &params) const { return nullptr; }
 
     /**
+     *  Whether the class has a __call(), __callStatic() or __invoke() of its own (Base's do not
+     *  count): only then does a call of a method the class does not have, or of the object itself,
+     *  go there; else PHP reports the method as undefined or the object as not callable
+     *  @return bool
+     */
+    virtual bool hasCall() const { return false; }
+    virtual bool hasCallStatic() const { return false; }
+    virtual bool hasInvoke() const { return false; }
+
+    /**
      *  Casting functions
      *  @param  base
      *  @return Value

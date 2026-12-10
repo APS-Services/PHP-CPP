@@ -318,7 +318,6 @@ public:
      *
      *  @param  entry       The class entry to find the static function in
      *  @param  method      The method that we want information about
-     *  @param  key         ???
      *  @return zend_function
      */
     static zend_function *getStaticMethod(zend_class_entry *entry, zend_string *method);
