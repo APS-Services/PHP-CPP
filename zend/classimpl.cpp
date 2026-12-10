@@ -1282,10 +1282,14 @@ void ClassImpl::unsetProperty(ZEND_OBJECT_OR_ZVAL object, ZEND_STRING_OR_ZVAL me
         auto iter = impl->_properties.find(name);
 
         // if the property does not exist, we forward to the __unset
-        if (iter == impl->_properties.end()) impl->_base->callUnset(ObjectImpl::find(object)->object(), member);
+        if (iter == impl->_properties.end())
+        {
+            impl->_base->callUnset(ObjectImpl::find(object)->object(), member);
+            return;
+        }
 
-        // callback properties cannot be unset
-        zend_error(E_ERROR, "Property %s can not be unset", (const char *)name);
+        // callback properties cannot be unset: an Error the script can catch, as PHP's own for a readonly property
+        zend_throw_error(nullptr, "Cannot unset property %s::$%s", ZSTR_VAL(entry->name), (const char *)name);
     }
     catch (const NotImplemented &exception)
     {
