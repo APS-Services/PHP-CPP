@@ -521,6 +521,55 @@ private:
     }
 
     /**
+     *  Whether X has a __call() / __invoke() of its own. Base declares both, not implemented: only one
+     *  of X itself, or of a class between X and Base, counts. When &X::__call names an overload set
+     *  (X overloads it) the first form drops out, and X has its own. The test sits in the parameter
+     *  type, as in HasCallStatic: MSVC does not drop a form for it in a trailing return type
+     *  @return bool
+     */
+    template <typename X>
+    static bool ownCall(decltype(&X::__call) member)
+    {
+        return !std::is_same<decltype(member), decltype(&Base::__call)>::value;
+    }
+    template <typename X>
+    static bool ownCall(...) { return true; }
+    template <typename X>
+    static bool ownInvoke(decltype(&X::__invoke) member)
+    {
+        return !std::is_same<decltype(member), decltype(&Base::__invoke)>::value;
+    }
+    template <typename X>
+    static bool ownInvoke(...) { return true; }
+
+    /**
+     *  Does the class have a __call() method of its own?
+     *  @return bool
+     */
+    virtual bool hasCall() const override
+    {
+        return ownCall<T>(nullptr);
+    }
+
+    /**
+     *  Does the class have a __callStatic() method?
+     *  @return bool
+     */
+    virtual bool hasCallStatic() const override
+    {
+        return HasCallStatic<T>::value;
+    }
+
+    /**
+     *  Does the class have an __invoke() method of its own?
+     *  @return bool
+     */
+    virtual bool hasInvoke() const override
+    {
+        return ownInvoke<T>(nullptr);
+    }
+
+    /**
      *  Call the __invoke() method
      *  @param  base        Object to call it on
      *  @param  params      Parameters to pass

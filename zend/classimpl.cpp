@@ -169,8 +169,9 @@ void ClassImpl::callMethod(INTERNAL_FUNCTION_PARAMETERS)
     }
     catch (const NotImplemented &exception)
     {
-        // because of the two-step nature, we are going to report the error ourselves
-        zend_error(E_ERROR, "Undefined method %s", name);
+        // the class's __call() passed the name on to Base::__call(), which throws NotImplemented:
+        // PHP's catchable Error for an undefined method, not a fatal error
+        zend_throw_error(nullptr, "Call to undefined method %s::%s()", ZSTR_VAL(func->scope->name), name);
     }
     catch (Throwable &throwable)
     {
@@ -215,8 +216,9 @@ void ClassImpl::callInvoke(INTERNAL_FUNCTION_PARAMETERS)
     }
     catch (const NotImplemented &exception)
     {
-        // because of the two-step nature, we are going to report the error ourselves
-        zend_error(E_ERROR, "__invoke() not implemented");
+        // the class's __invoke() passed the call on to Base's, which has none: PHP's Error for an
+        // object that cannot be called, catchable, not a fatal error
+        zend_throw_error(nullptr, "Object of type %s is not callable", ZSTR_VAL(data->func.scope->name));
     }
     catch (Throwable &throwable)
     {
@@ -249,8 +251,15 @@ zend_function *ClassImpl::getMethod(zend_object **object, zend_string *method, c
     // did the default implementation do anything?
     if (defaultFunction) return defaultFunction;
 
+    // the default handler threw (a method the caller may not call): no __call() on top of that
+    if (EG(exception)) return nullptr;
+
     // retrieve the class entry linked to this object
     auto *entry = (*object)->ce;
+
+    // without a __call() of its own the class does not have the method: PHP throws its Error for
+    // that, and is_callable() says false instead of true for any name
+    if (!self(entry)->_base->hasCall()) return nullptr;
 
     // this is peculiar behavior of the zend engine, we first are going to dynamically
     // allocate memory holding all the properties of the __call method (we initially
@@ -272,7 +281,9 @@ zend_function *ClassImpl::getMethod(zend_object **object, zend_string *method, c
     function->arg_flags[0]      = 0;
     function->arg_flags[1]      = 0;
     function->arg_flags[2]      = 0;
-    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER;
+    // public, as PHP's own trampolines: is_callable() and call_user_func() refuse a non-public
+    // function from outside the class (zend_is_callable_check_func())
+    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER | ZEND_ACC_PUBLIC;
     function->function_name     = zend_string_copy(method);     // owned by the trampoline, see DelayedRelease
     function->scope             = entry;
     function->prototype         = nullptr;
@@ -294,7 +305,6 @@ zend_function *ClassImpl::getMethod(zend_object **object, zend_string *method, c
  *
  *  @param  entry       The class entry to find the static function in
  *  @param  method      The method to get information about
- *  @param  key         ???
  *  @return zend_function
  */
 zend_function *ClassImpl::getStaticMethod(zend_class_entry *entry, zend_string *method)
@@ -305,6 +315,16 @@ zend_function *ClassImpl::getStaticMethod(zend_class_entry *entry, zend_string *
 
     // did the default implementation do anything?
     if (defaultFunction) return defaultFunction;
+
+    // the default handler threw (a method the caller may not call): no magic method on top of that
+    if (EG(exception)) return nullptr;
+
+    // as PHP's own get_static_method_fallback(): called from inside an object of the class
+    // (parent::nope(), self::nope()), a __call() takes it with that object, else a __callStatic();
+    // without either the class does not have the method, and PHP throws its Error for that
+    zend_object *object = zend_get_this_object(EG(current_execute_data));
+    bool viaCall = object && instanceof_function(object->ce, entry) && self(entry)->_base->hasCall();
+    if (!viaCall && !self(entry)->_base->hasCallStatic()) return nullptr;
 
     // just like we did in getMethod() (see comment there) we are going to dynamically
     // allocate data holding information about the function
@@ -319,9 +339,13 @@ zend_function *ClassImpl::getStaticMethod(zend_class_entry *entry, zend_string *
     function->arg_flags[0]      = 0;
     function->arg_flags[1]      = 0;
     function->arg_flags[2]      = 0;
-    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER;
+    // public with a class as scope and, for __callStatic(), static, as PHP's own trampolines
+    // (zend_get_call_trampoline_func()): without ZEND_ACC_STATIC the engine takes the call for a
+    // non-static method called statically, and its error for that read scope->name from a nullptr;
+    // for __call() it binds the object, as it does for a non-static method called through parent::
+    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER | ZEND_ACC_PUBLIC | (viaCall ? 0 : ZEND_ACC_STATIC);
     function->function_name     = zend_string_copy(method);     // owned by the trampoline, see DelayedRelease
-    function->scope             = nullptr;
+    function->scope             = entry;
     function->prototype         = nullptr;
     function->num_args          = 0;
     function->required_num_args = 0;
@@ -359,6 +383,21 @@ zend_result ClassImpl::getClosure(ZEND_OBJECT_OR_ZVAL object, zend_class_entry *
     // to fill the function parameter with all information about the invoke()
     // method that is going to get called
 
+    // without an __invoke() of the C++ class PHP's own handler answers: it finds the __invoke() of a
+    // class extended from PHP userland, and otherwise says the object cannot be called (is_callable()
+    // false, a call PHP's Error)
+#if PHP_VERSION_ID < 80000
+    if (!self(Z_OBJCE_P(object))->_base->hasInvoke())
+    {
+        return std_object_handlers.get_closure ? std_object_handlers.get_closure(object, entry_ptr, func, object_ptr) : FAILURE;
+    }
+#else
+    if (!self(object->ce)->_base->hasInvoke())
+    {
+        return std_object_handlers.get_closure ? std_object_handlers.get_closure(object, entry_ptr, func, object_ptr, check_only) : FAILURE;
+    }
+#endif
+
     // just like we did for getMethod(), we're going to dynamically allocate memory
     // with all information about the function
     auto *data = (CallData *)emalloc(sizeof(CallData));
@@ -372,7 +411,7 @@ zend_result ClassImpl::getClosure(ZEND_OBJECT_OR_ZVAL object, zend_class_entry *
     function->arg_flags[0]      = 0;
     function->arg_flags[1]      = 0;
     function->arg_flags[2]      = 0;
-    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER;
+    function->fn_flags          = ZEND_ACC_CALL_VIA_HANDLER | ZEND_ACC_PUBLIC;     // as in getMethod()
 #if PHP_VERSION_ID < 70200
     zend_string *zend_empty_string = zend_string_alloc(sizeof("")-1, 1);
     ZSTR_VAL(zend_empty_string)[0] = '\0';
