@@ -1,0 +1,41 @@
+name: Tests
+
+# Builds the library and runs every test in tests/ (each folder's Makefile builds a small extension
+# against it and runs its test.php). php-gtk3, the fork's consumer, compiles these sources itself and
+# tests only what php-gtk3 classes reach; behaviour behind __call(), __callStatic() and __invoke() is
+# checked here only. GitHub-hosted: the repository is public, so the minutes are free.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Ubuntu's PHP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: PHP and its headers
+        run: sudo apt-get update -q && sudo apt-get install -yq php-cli php-dev
+
+      - name: Build the library
+        run: php --version && make -j"$(nproc)"
+
+      - name: Tests
+        run: |
+          for test in tests/*/; do
+            echo "::group::$test"
+            make -C "$test" || { echo "::error::$test failed"; exit 1; }
+            echo "::endgroup::"
+          done
