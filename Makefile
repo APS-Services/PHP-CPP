@@ -199,10 +199,10 @@ clean:
 	find -name *.o | xargs ${RM}
 	find -name *.d | xargs ${RM}
 
-${COMMON_OBJECTS}:
+${COMMON_OBJECTS}: | build_directories
 	${COMPILER} ${COMPILER_FLAGS} -o $@ ${@:build/%.o=%.cpp}
 
-${PHP_OBJECTS}:
+${PHP_OBJECTS}: | build_directories
 	${COMPILER} ${COMPILER_FLAGS} -o $@ ${@:build/%.o=%.cpp}
 
 
