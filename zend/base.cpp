@@ -276,8 +276,8 @@ Php::Value Base::__count(Php::Parameters &params)
     // this one should not fail
     if (countable == nullptr) return 0;
 
-    // pass the call to the interface
-    return countable->count();
+    // pass the call to the interface; count() is a long, which on 32-bit Linux is neither int32_t nor int64_t
+    return static_cast<int64_t>(countable->count());
 }
 
 /**

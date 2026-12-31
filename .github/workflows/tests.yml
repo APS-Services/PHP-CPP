@@ -39,3 +39,23 @@ jobs:
             make -C "$test" || { echo "::error::$test failed"; exit 1; }
             echo "::endgroup::"
           done
+
+  build-armhf:
+    # 32-bit ARM (armhf, the Raspberry Pi .deb of fastlane-gtk3): long is 32 bits there and is neither int32_t nor
+    # int64_t, so a long passed to Php::Value is ambiguous. Debian armhf under qemu; i386 is no stand-in, PHP's
+    # handlers are fastcall there.
+    name: Build (Debian armhf)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Build the library
+        run: |
+          docker run --rm --security-opt seccomp=unconfined --platform linux/arm/v7 -v "$PWD:/src" -w /src debian:bookworm sh -ec '
+            apt-get update -q && apt-get install -yq --no-install-recommends g++ make php-dev >/dev/null
+            php --version && make -j"$(nproc)"'
